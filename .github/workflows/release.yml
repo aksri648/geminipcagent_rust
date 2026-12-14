@@ -75,7 +75,7 @@ jobs:
   build_linux:
     name: Build Native Binary (linux-x86_64)
     needs: [resolve]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
       - name: Checkout exact verified commit SHA
@@ -89,7 +89,7 @@ jobs:
       - name: Cache Cargo registry & target
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: "release-linux-x86_64"
+          shared-key: "release-linux-x86_64-ubuntu2204"
 
       - name: Install Linux GUI build libraries
         shell: bash
@@ -104,12 +104,21 @@ jobs:
         shell: bash
         run: cargo build --release -p gemini-pc-agent --locked
 
-      - name: Smoke-test and package Linux binary archive
+      - name: Smoke-test, check max GLIBC, and package Linux binary archive
         shell: bash
         run: |
           TAG="${{ needs.resolve.outputs.tag }}"
           PKG="gemini-pc-agent-${TAG}-linux-x86_64"
           ./target/release/gemini-pc-agent --help
+          MAX_GLIBC="$(objdump -T target/release/gemini-pc-agent | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n1 || true)"
+          echo "Max required GLIBC symbol: ${MAX_GLIBC}"
+          if [[ -n "$MAX_GLIBC" ]]; then
+            LOWEST="$(printf '%s\nGLIBC_2.39\n' "$MAX_GLIBC" | sort -V | tail -n1)"
+            if [[ "$LOWEST" != "GLIBC_2.39" ]]; then
+              echo "ERROR: Binary requires $MAX_GLIBC (> GLIBC_2.39)!" >&2
+              exit 1
+            fi
+          fi
           mkdir -p "stage/${PKG}" dist
           cp target/release/gemini-pc-agent "dist/${PKG}"
           chmod +x "dist/${PKG}"
