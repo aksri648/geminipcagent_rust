@@ -19,13 +19,9 @@ permissions:
 
 jobs:
   security-matrix:
-    name: ${{ matrix.os }} (Rust + GPUI)
-    runs-on: ${{ matrix.os }}
+    name: ubuntu-latest (Rust + GPUI)
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout exact ref
@@ -40,7 +36,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install Linux GUI build libraries
-        if: runner.os == 'Linux'
         shell: bash
         run: |
           sudo apt-get update
@@ -62,15 +57,13 @@ jobs:
       - name: Run release gate validator
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then BIN="./target/debug/gemini-pc-agent.exe"; else BIN="./target/debug/gemini-pc-agent"; fi
           if [[ -n "${{ inputs.release_tag }}" ]]; then
-            "$BIN" release-gate --tag "${{ inputs.release_tag }}"
+            ./target/debug/gemini-pc-agent release-gate --tag "${{ inputs.release_tag }}"
           else
-            "$BIN" release-gate
+            ./target/debug/gemini-pc-agent release-gate
           fi
 
-      - name: Linux-only shell script syntax checks
-        if: runner.os == 'Linux'
+      - name: Linux shell script syntax checks
         shell: bash
         run: |
           chmod +x *.sh
@@ -78,17 +71,3 @@ jobs:
             bash -n "$s"
           done
           echo "SHELL_SYNTAX_OK"
-
-      - name: Windows-only PowerShell AST checks
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          foreach ($f in Get-ChildItem -Filter *.ps1) {
-            $errs = $null
-            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errs) | Out-Null
-            if ($errs -and $errs.Count -gt 0) {
-              Write-Error "PowerShell syntax error in $($f.Name)"
-              exit 1
-            }
-          }
-          Write-Output "POWERSHELL_AST_OK"
