@@ -356,8 +356,22 @@ pub fn is_within(target: &Path, parent: &Path) -> bool {
     t_str.starts_with(&prefix)
 }
 
+fn strip_windows_verbatim(p: &Path) -> PathBuf {
+    if !cfg!(windows) {
+        return p.to_path_buf();
+    }
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p.to_path_buf()
+    }
+}
+
 fn norm_case_str(p: &Path) -> String {
-    let s = p.to_string_lossy().into_owned();
+    let s = strip_windows_verbatim(p).to_string_lossy().into_owned();
     if cfg!(windows) {
         s.replace('/', "\\").to_ascii_lowercase()
     } else {
@@ -427,7 +441,7 @@ pub fn resolve_final_path(raw: &Path) -> (PathBuf, bool, String) {
         }
     }
 
-    let resolved = fs::canonicalize(&target).unwrap_or_else(|_| {
+    let resolved = strip_windows_verbatim(&fs::canonicalize(&target).unwrap_or_else(|_| {
         // Resolve deepest existing ancestor
         let mut anc = target.clone();
         let mut tail = Vec::new();
@@ -446,9 +460,13 @@ pub fn resolve_final_path(raw: &Path) -> (PathBuf, bool, String) {
             base.push(seg);
         }
         lexical_normalize(&base)
-    });
+    }));
 
-    if !suspicious && norm_case_str(&resolved) != norm_case_str(&target) {
+    let has_win_short_name = cfg!(windows)
+        && target
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().contains('~'));
+    if !suspicious && !has_win_short_name && norm_case_str(&resolved) != norm_case_str(&target) {
         suspicious = true;
         reason = "resolved path differs from lexical path".to_string();
     }
@@ -629,6 +647,9 @@ pub fn check_path_access(
     for comp in target.components() {
         let seg = comp.as_os_str().to_string_lossy().to_ascii_lowercase();
         if DANGEROUS_PATH_SEGMENTS.contains(&seg.as_str()) {
+            if in_tmp && matches!(seg.as_str(), "appdata" | "localappdata" | "temp" | "tmp") {
+                continue;
+            }
             return (false, format!("Blocked dangerous resolved path segment: {seg}"));
         }
     }

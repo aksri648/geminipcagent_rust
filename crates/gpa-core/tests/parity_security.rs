@@ -160,12 +160,23 @@ fn path_protection_blocks_secrets_traversal_and_symlinks() {
 
 #[test]
 fn posix_and_windows_command_scope_guardrails() {
-    let projects = vec!["/tmp/proj".to_string()];
-    assert!(!security::command_stays_in_projects("cat /etc/passwd", &projects).0);
-    assert!(!security::command_stays_in_projects("ls ~/Desktop", &projects).0);
-    assert!(security::command_stays_in_projects("ls /tmp/proj/src", &projects).0);
-    assert!(security::command_stays_in_projects("curl https://example.com > /dev/null", &projects).0);
-    assert!(!security::command_stays_in_projects("cd .. && ls", &projects).0);
+    #[cfg(unix)]
+    {
+        let projects = vec!["/tmp/proj".to_string()];
+        assert!(!security::command_stays_in_projects("cat /etc/passwd", &projects).0);
+        assert!(!security::command_stays_in_projects("ls ~/Desktop", &projects).0);
+        assert!(security::command_stays_in_projects("ls /tmp/proj/src", &projects).0);
+        assert!(security::command_stays_in_projects("curl https://example.com > /dev/null", &projects).0);
+        assert!(!security::command_stays_in_projects("cd .. && ls", &projects).0);
+    }
+    #[cfg(windows)]
+    {
+        let projects = vec![r"C:\proj".to_string()];
+        assert!(!security::command_stays_in_projects(r"type C:\Windows\System32\drivers\etc\hosts", &projects).0);
+        assert!(!security::command_stays_in_projects(r"dir %USERPROFILE%\Desktop", &projects).0);
+        assert!(security::command_stays_in_projects(r"dir C:\proj\src", &projects).0);
+        assert!(!security::command_stays_in_projects("cd .. && dir", &projects).0);
+    }
 
     let cfg = config::default_config();
     let base = temp_base("cmd");
