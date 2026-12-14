@@ -24,11 +24,11 @@ fn vault_root(base: &Path, cfg_val: &Value) -> Result<PathBuf> {
         bail!("Obsidian vault is not configured (set features.obsidian_vault_dir in Settings).");
     }
     let expanded = security::expand_path(raw.trim());
-    let root = fs::canonicalize(&expanded)?;
+    let root = security::canonicalize_clean(&expanded)?;
     if !root.is_dir() {
         bail!("Configured obsidian_vault_dir is not a directory: {}", root.display());
     }
-    let base_abs = fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    let base_abs = security::canonicalize_clean(base).unwrap_or_else(|_| base.to_path_buf());
     if security::is_within(&root, &base_abs) || security::is_within(&base_abs, &root) {
         bail!("obsidian_vault_dir must not overlap agent base directory.");
     }
@@ -190,7 +190,7 @@ pub fn obsidian_read(
     if meta.file_type().is_symlink() {
         bail!("Refusing to follow symlink inside Obsidian vault");
     }
-    let canonical = fs::canonicalize(&target)?;
+    let canonical = security::canonicalize_clean(&target)?;
     if !security::is_within(&canonical, &root) {
         bail!("Note path escapes Obsidian vault");
     }
@@ -234,7 +234,7 @@ pub fn obsidian_write(
     let target = root.join(&rel);
     if let Some(par) = target.parent() {
         fs::create_dir_all(par)?;
-        let par_canon = fs::canonicalize(par)?;
+        let par_canon = security::canonicalize_clean(par)?;
         if !security::is_within(&par_canon, &root) {
             bail!("Target parent escapes Obsidian vault");
         }

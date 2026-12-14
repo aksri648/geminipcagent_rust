@@ -370,6 +370,10 @@ fn strip_windows_verbatim(p: &Path) -> PathBuf {
     }
 }
 
+pub fn canonicalize_clean(p: &Path) -> std::io::Result<PathBuf> {
+    fs::canonicalize(p).map(|c| strip_windows_verbatim(&c))
+}
+
 fn norm_case_str(p: &Path) -> String {
     let s = strip_windows_verbatim(p).to_string_lossy().into_owned();
     if cfg!(windows) {
@@ -441,7 +445,7 @@ pub fn resolve_final_path(raw: &Path) -> (PathBuf, bool, String) {
         }
     }
 
-    let resolved = strip_windows_verbatim(&fs::canonicalize(&target).unwrap_or_else(|_| {
+    let resolved = canonicalize_clean(&target).unwrap_or_else(|_| {
         // Resolve deepest existing ancestor
         let mut anc = target.clone();
         let mut tail = Vec::new();
@@ -455,12 +459,12 @@ pub fn resolve_final_path(raw: &Path) -> (PathBuf, bool, String) {
                 break;
             }
         }
-        let mut base = fs::canonicalize(&anc).unwrap_or(anc);
+        let mut base = canonicalize_clean(&anc).unwrap_or(anc);
         for seg in tail.into_iter().rev() {
             base.push(seg);
         }
         lexical_normalize(&base)
-    }));
+    });
 
     let has_win_short_name = cfg!(windows)
         && target
@@ -506,7 +510,7 @@ fn check_memory_vault_confinement(
     let vault = config::get_str(cfg_val, "features.obsidian_vault_dir", "");
     if !vault.trim().is_empty() {
         let vp = resolve_abs_lexical(&expand_path(&vault));
-        let base_abs = fs::canonicalize(base).unwrap_or_else(|_| resolve_abs_lexical(base));
+        let base_abs = canonicalize_clean(base).unwrap_or_else(|_| resolve_abs_lexical(base));
         if (is_within(&vp, &base_abs) || is_within(&base_abs, &vp)) && !tool_name.is_empty() {
             return (
                 false,
@@ -538,7 +542,7 @@ pub fn check_path_access(
 
     // Layer 3a: symlink / junction / ADS containment
     if is_suspicious {
-        let canonical_strict = fs::canonicalize(&expanded);
+        let canonical_strict = canonicalize_clean(&expanded);
         let Ok(real_target) = canonical_strict else {
             return (
                 false,
@@ -557,7 +561,7 @@ pub fn check_path_access(
             );
         }
         let within_proj = projects.iter().filter_map(|v| v.as_str()).any(|p| {
-            let pp = fs::canonicalize(expand_path(p)).unwrap_or_else(|_| resolve_abs_lexical(&expand_path(p)));
+            let pp = canonicalize_clean(&expand_path(p)).unwrap_or_else(|_| resolve_abs_lexical(&expand_path(p)));
             is_within(&real_target, &pp)
         });
         if !within_proj {
@@ -571,31 +575,33 @@ pub fn check_path_access(
         }
     }
 
-    let base_abs = fs::canonicalize(base).unwrap_or_else(|_| resolve_abs_lexical(base));
+    let base_abs = canonicalize_clean(base).unwrap_or_else(|_| resolve_abs_lexical(base));
     let target = resolved;
 
-    // Layer 1: canonical protected files under base_dir
-    if is_within(&target, &base_abs)
-        && let Ok(rel) = target.strip_prefix(&base_abs)
-    {
-        let rel_posix = rel
-            .to_string_lossy()
+    // Layer 1: canonical protected files under base_dir (case- & verbatim-safe on Windows)
+    if is_within(&target, &base_abs) {
+        let t_norm = norm_case_str(&target).replace('\\', "/");
+        let b_norm = norm_case_str(&base_abs)
             .replace('\\', "/")
-            .to_ascii_lowercase();
+            .trim_end_matches('/')
+            .to_string();
+        let rel_posix = t_norm
+            .strip_prefix(&b_norm)
+            .map(|s| s.trim_start_matches('/').to_string())
+            .unwrap_or_default();
         if CANONICAL_PROTECTED_RELATIVE.contains(&rel_posix.as_str()) {
             return (
                 false,
                 format!("Blocked access to protected agent file: {rel_posix}"),
             );
         }
-        if let Some(first) = rel.components().next() {
-            let seg = first.as_os_str().to_string_lossy().to_ascii_lowercase();
-            if matches!(seg.as_str(), "approvals" | "undo" | "logs") {
-                return (
-                    false,
-                    format!("Blocked access to protected agent directory: {seg}/"),
-                );
-            }
+        if let Some(first) = rel_posix.split('/').next()
+            && matches!(first, "approvals" | "undo" | "logs")
+        {
+            return (
+                false,
+                format!("Blocked access to protected agent directory: {first}/"),
+            );
         }
     }
 
@@ -633,7 +639,7 @@ pub fn check_path_access(
     }
 
     // Layer 3b: dangerous path segments (with temp dir exemption on lexical check only)
-    let tmp_dir = fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+    let tmp_dir = canonicalize_clean(&std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
     let in_tmp = is_within(&target, &tmp_dir);
     for comp in lexical.components() {
         let seg = comp.as_os_str().to_string_lossy().to_ascii_lowercase();
