@@ -1,45 +1,33 @@
-param([switch]$Force, [switch]$Admin, [int]$Length = 32)
+param([switch]$Force, [switch]$Admin)
 
-# Generate a shared secret for the MCP endpoint (secret-token.txt)
+# Generate or rotate a secret for the MCP endpoint (secret-token.txt)
 # or the local admin dashboard (-Admin -> admin-token.txt).
-# The MCP endpoint accepts its token via:
-#   - "Authorization: Bearer <token>"
-#   - "?token=<token>"
-#   - path prefix "/<token>/mcp"  (recommended - works with every client)
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$TokenFile = Join-Path $Root $(if ($Admin) { "admin-token.txt" } else { "secret-token.txt" })
 
-if ((Test-Path $TokenFile) -and (-not $Force)) {
-    Write-Output "Token already exists: $TokenFile"
-    Write-Output "Use -Force to regenerate (you will have to update the URL in Gemini)."
-    exit 0
+function Resolve-AgentBinary {
+    $candidates = @(
+        (Join-Path $Root "gemini-pc-agent.exe"),
+        (Join-Path $Root "target\release\gemini-pc-agent.exe"),
+        (Join-Path $Root "target\debug\gemini-pc-agent.exe")
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path $c) { return $c }
+    }
+    $cmd = Get-Command gemini-pc-agent.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
 }
 
-$bytes = New-Object byte[] $Length
-$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-$rng.Dispose()
-$token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+$Bin = Resolve-AgentBinary
+if (-not $Bin) {
+    Write-Error "gemini-pc-agent.exe not found. Run .\setup.ps1 first."
+    exit 1
+}
 
-# UTF8 without BOM
-[System.IO.File]::WriteAllText($TokenFile, $token, (New-Object System.Text.UTF8Encoding $false))
-
-# restrict ACL to the current user
-try {
-    $acl = Get-Acl $TokenFile
-    $acl.SetAccessRuleProtection($true, $false)
-    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-        "$env:USERDOMAIN\$env:USERNAME", "FullControl", "Allow")
-    $acl.SetAccessRule($rule)
-    Set-Acl -Path $TokenFile -AclObject $acl
-} catch { }
-
-Write-Output "===SUMMARY==="
-Write-Output "TokenFile: $TokenFile"
-Write-Output "TokenLength: $($token.Length)"
-Write-Output "Token: $token"
-Write-Output "Next: restart the agent so it picks up the token"
-Write-Output "      powershell -ExecutionPolicy Bypass -File $Root\start.ps1"
-Write-Output "============="
+$argsList = @("--base-dir", $Root, "new-token")
+if ($Admin) { $argsList += "--admin" }
+if ($Force) { $argsList += "--force" }
+& $Bin @argsList
+exit $LASTEXITCODE

@@ -1,29 +1,18 @@
 #!/usr/bin/env bash
-# Generate a shared secret for the MCP endpoint (secret-token.txt)
+# Generate or rotate a secret for the MCP endpoint (secret-token.txt)
 # or the local admin dashboard (--admin -> admin-token.txt).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FORCE=0
 ADMIN=0
-LENGTH=32
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --force|-f)
-      FORCE=1
-      shift
-      ;;
-    --admin|-a)
-      ADMIN=1
-      shift
-      ;;
-    --length|-l)
-      LENGTH="${2:-32}"
-      shift 2
-      ;;
+    --force|-f) FORCE=1; shift ;;
+    --admin|-a) ADMIN=1; shift ;;
     -h|--help)
-      echo "Usage: ./new-token.sh [--force] [--admin] [--length N]"
+      echo "Usage: ./new-token.sh [--force] [--admin]"
       exit 0
       ;;
     *)
@@ -33,31 +22,29 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$ADMIN" -eq 1 ]]; then
-  TOKEN_FILE="$ROOT/admin-token.txt"
-else
-  TOKEN_FILE="$ROOT/secret-token.txt"
+resolve_bin() {
+  for cand in \
+    "$ROOT/gemini-pc-agent" \
+    "$ROOT/target/release/gemini-pc-agent" \
+    "$ROOT/target/debug/gemini-pc-agent"; do
+    if [[ -x "$cand" ]]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  if command -v gemini-pc-agent >/dev/null 2>&1; then
+    command -v gemini-pc-agent
+    return 0
+  fi
+  return 1
+}
+
+if ! BIN="$(resolve_bin)"; then
+  echo "ERROR: gemini-pc-agent binary not found. Run ./setup.sh first." >&2
+  exit 1
 fi
 
-if [[ -f "$TOKEN_FILE" && "$FORCE" -ne 1 ]]; then
-  echo "Token already exists: $TOKEN_FILE"
-  echo "Use --force to regenerate (you will have to update the URL in Gemini)."
-  exit 0
-fi
-
-PY_BIN="python3"
-if [[ -x "$ROOT/.venv/bin/python" ]]; then
-  PY_BIN="$ROOT/.venv/bin/python"
-fi
-
-TOKEN="$("$PY_BIN" -c 'import secrets, sys; print(secrets.token_urlsafe(int(sys.argv[1])), end="")' "$LENGTH")"
-printf '%s' "$TOKEN" > "$TOKEN_FILE"
-chmod 600 "$TOKEN_FILE"
-
-echo "===SUMMARY==="
-echo "TokenFile: $TOKEN_FILE"
-echo "TokenLength: ${#TOKEN}"
-echo "Token: $TOKEN"
-echo "Next: restart the agent so it picks up the token"
-echo "      $ROOT/start.sh"
-echo "============="
+ARGS=(--base-dir "$ROOT" new-token)
+[[ "$ADMIN" -eq 1 ]] && ARGS+=(--admin)
+[[ "$FORCE" -eq 1 ]] && ARGS+=(--force)
+"$BIN" "${ARGS[@]}"

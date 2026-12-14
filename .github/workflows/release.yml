@@ -18,7 +18,7 @@ jobs:
   resolve:
     name: Resolve Tag & Commit SHA
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     outputs:
       tag: ${{ steps.resolve_tag.outputs.tag }}
       prerelease: ${{ steps.resolve_tag.outputs.prerelease }}
@@ -55,16 +55,14 @@ jobs:
           echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
           echo "Resolved $TAG -> $COMMIT_SHA (prerelease=$PRE)"
 
-      - name: Set up Python 3.12 for release gate check
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Install Rust nightly toolchain (headless release gate)
+        uses: dtolnay/rust-toolchain@nightly
 
       - name: Verify release gate policy on exact tag commit
         shell: bash
         run: |
           git checkout --detach "${{ steps.resolve_tag.outputs.commit_sha }}"
-          python release_gate.py --tag "${{ steps.resolve_tag.outputs.tag }}"
+          cargo run -p gemini-pc-agent --no-default-features --locked -- release-gate --tag "${{ steps.resolve_tag.outputs.tag }}"
 
   security_gate:
     name: Full Security & Cross-Platform Gate
@@ -74,11 +72,101 @@ jobs:
       ref: ${{ needs.resolve.outputs.commit_sha }}
       release_tag: ${{ needs.resolve.outputs.tag }}
 
+  build_binaries:
+    name: Build Native Binary (${{ matrix.target_label }})
+    needs: [resolve]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target_label: linux-x86_64
+            artifact_name: binary-linux-x86_64
+          - os: windows-latest
+            target_label: windows-x86_64
+            artifact_name: binary-windows-x86_64
+    steps:
+      - name: Checkout exact verified commit SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit_sha }}
+
+      - name: Install Rust nightly toolchain (required for GPUI 0.3.0)
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "release-${{ matrix.target_label }}"
+
+      - name: Install Linux GUI build libraries
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libssl-dev \
+            libx11-dev libxcb1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype-dev libasound2-dev
+
+      - name: Build release binary (Rust + GPUI)
+        shell: bash
+        run: cargo build --release -p gemini-pc-agent --locked
+
+      - name: Smoke-test and package Linux binary archive
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          TAG="${{ needs.resolve.outputs.tag }}"
+          PKG="gemini-pc-agent-${TAG}-linux-x86_64"
+          ./target/release/gemini-pc-agent --help
+          mkdir -p "stage/${PKG}" dist
+          cp target/release/gemini-pc-agent "stage/${PKG}/gemini-pc-agent"
+          chmod +x "stage/${PKG}/gemini-pc-agent"
+          cp -r web "stage/${PKG}/web"
+          cp config.example.json VERSION LICENSE README.md "stage/${PKG}/"
+          cp *.sh "stage/${PKG}/"
+          chmod +x "stage/${PKG}/"*.sh
+          tar -C stage -czf "dist/${PKG}.tar.gz" "${PKG}"
+          ls -lh "dist/${PKG}.tar.gz"
+
+      - name: Smoke-test and package Windows binary archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tag = "${{ needs.resolve.outputs.tag }}"
+          $pkg = "gemini-pc-agent-$tag-windows-x86_64"
+          & ".\target\release\gemini-pc-agent.exe" --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $stage = Join-Path "stage" $pkg
+          New-Item -ItemType Directory -Force -Path $stage, "dist" | Out-Null
+          Copy-Item "target\release\gemini-pc-agent.exe" (Join-Path $stage "gemini-pc-agent.exe") -Force
+          Copy-Item "web" (Join-Path $stage "web") -Recurse -Force
+          foreach ($f in @("config.example.json", "VERSION", "LICENSE", "README.md")) {
+            Copy-Item $f (Join-Path $stage $f) -Force
+          }
+          Get-ChildItem -File | Where-Object { $_.Extension -in @(".ps1", ".cmd") } | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path $stage $_.Name) -Force
+          }
+          $zipPath = Join-Path "dist" "$pkg.zip"
+          Compress-Archive -Path $stage -DestinationPath $zipPath -Force
+          Get-Item $zipPath | Select-Object Name, Length
+
+      - name: Upload packaged native binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
   release:
-    name: Build & Attach Installer Assets
-    needs: [resolve, security_gate]
+    name: Publish GitHub Release Assets
+    needs: [resolve, security_gate, build_binaries]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -99,12 +187,24 @@ jobs:
           fi
           echo "Verified release commit SHA: $ACTUAL_SHA"
 
-      - name: Prepare tagged release archives, installers, wrapper & SHA256SUMS.txt
+      - name: Download built Linux and Windows binary artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: dist
+
+      - name: Prepare source archives, installers, wrapper & SHA256SUMS.txt
         shell: bash
         run: |
           TAG="${{ needs.resolve.outputs.tag }}"
           PREFIX="gemini-pc-agent-${TAG}"
+          LINUX_BIN="${PREFIX}-linux-x86_64.tar.gz"
+          WIN_BIN="${PREFIX}-windows-x86_64.zip"
           mkdir -p dist
+
+          test -f "dist/${LINUX_BIN}"
+          test -f "dist/${WIN_BIN}"
 
           git archive --format=tar.gz --prefix="${PREFIX}/" -o "dist/${PREFIX}.tar.gz" HEAD
           git archive --format=zip    --prefix="${PREFIX}/" -o "dist/${PREFIX}.zip" HEAD
@@ -135,6 +235,8 @@ jobs:
           (
             cd dist
             LC_ALL=C sha256sum \
+              "${LINUX_BIN}" \
+              "${WIN_BIN}" \
               "${PREFIX}.tar.gz" \
               "${PREFIX}.zip" \
               "install-linux.sh" \
@@ -144,11 +246,14 @@ jobs:
           cat dist/SHA256SUMS.txt
 
           cat > dist/release-header.md << EOF
-          ### Verified Install (Release \`${TAG}\`)
+          ### Native Binaries & Verified Install (Release \`${TAG}\`)
 
-          All installers and source archives are pinned to \`${TAG}\` and verified against \`SHA256SUMS.txt\` before execution.
+          Native **Rust + GPUI** binaries for Linux and Windows plus source archives and installers are pinned to \`${TAG}\` and covered by \`SHA256SUMS.txt\`.
 
-          - **Windows (PowerShell — Download, Verify SHA-256, then Run):**
+          - **Prebuilt Native Binaries** (recommended — no Rust toolchain required):
+            - **Linux x86_64**: \`${LINUX_BIN}\` (includes \`gemini-pc-agent\`, \`web/\`, \`config.example.json\`, and \`*.sh\`)
+            - **Windows x86_64**: \`${WIN_BIN}\` (includes \`gemini-pc-agent.exe\`, \`web/\`, \`config.example.json\`, \`*.ps1\`, and \`*.cmd\`)
+          - **Windows (PowerShell — Download, Verify SHA-256, then Run Installer):**
             \`\`\`powershell
             \$tag = "${TAG}"; \$base = "https://github.com/${GITHUB_REPOSITORY}/releases/download/\$tag"
             \$tmp = New-Item -ItemType Directory -Force (Join-Path \$env:TEMP ("gpa_" + [Guid]::NewGuid().ToString("N")))
@@ -158,8 +263,7 @@ jobs:
             if ((Get-FileHash "\$tmp\install-windows.ps1" -Algorithm SHA256).Hash.ToLowerInvariant() -ne \$exp) { throw "Checksum mismatch!" }
             powershell -NoProfile -ExecutionPolicy Bypass -File "\$tmp\install-windows.ps1" -Tag \$tag
             \`\`\`
-          - **Windows Wrapper**: Download \`install-windows.bat\` and \`SHA256SUMS.txt\` from **Assets** below (wrapper verifies \`install-windows.ps1\` against \`SHA256SUMS.txt\` before running).
-          - **Linux / VPS (Bash — Download, Verify SHA-256, then Run):**
+          - **Linux (Bash — Download, Verify SHA-256, then Run Installer):**
             \`\`\`bash
             TAG="${TAG}"; BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/\${TAG}"
             TMP="\$(mktemp -d)" && curl -fsSL "\$BASE/SHA256SUMS.txt" -o "\$TMP/SHA256SUMS.txt" && curl -fsSL "\$BASE/install-linux.sh" -o "\$TMP/install-linux.sh"
@@ -183,6 +287,8 @@ jobs:
           fi
           ASSETS=(
             "dist/SHA256SUMS.txt"
+            "dist/${PREFIX}-linux-x86_64.tar.gz"
+            "dist/${PREFIX}-windows-x86_64.zip"
             "dist/${PREFIX}.tar.gz"
             "dist/${PREFIX}.zip"
             "dist/install-windows.bat"
@@ -193,7 +299,7 @@ jobs:
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
             gh release create "$TAG" "${ASSETS[@]}" \
-              --title "$TAG - Gemini Agent" \
+              --title "$TAG - Gemini PC Agent (Rust + GPUI)" \
               --generate-notes \
               --notes-file dist/release-header.md \
               $PRE_FLAG

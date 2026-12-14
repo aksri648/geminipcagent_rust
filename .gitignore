@@ -51,3 +51,6 @@ promo-video/.remotion/
 
 # Syncthing conflict files
 *.sync-conflict-*
+
+# Rust build artifacts
+target/

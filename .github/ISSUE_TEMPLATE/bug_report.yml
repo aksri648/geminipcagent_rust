@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: Agent Version
-      description: Check your `VERSION` file or run `doctor.py --bundle`.
+      description: Check your `VERSION` file or run `gemini-pc-agent doctor --bundle`.
       placeholder: "e.g., v1.6.0"
     validations:
       required: true
@@ -84,5 +84,5 @@ body:
     attributes:
       label: Redacted Diagnostic Bundle Excerpt (Optional)
       description: |
-        Run `python doctor.py --bundle` (or `start.ps1 -Bundle` / `./start.sh --bundle`), **review the generated JSON file**, and paste only the relevant redacted sections here. Never paste raw tokens or secrets.
+        Run `gemini-pc-agent doctor --bundle` (or `start.ps1 -Bundle` / `./start.sh --bundle`), **review the generated JSON file**, and paste only the relevant redacted sections here. Never paste raw tokens or secrets.
       render: json

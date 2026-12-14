@@ -87,5 +87,5 @@ body:
     attributes:
       label: Redacted Diagnostic Bundle Excerpt (Optional)
       description: |
-        Run `python doctor.py --bundle` (or `start.ps1 -Bundle` / `./start.sh --bundle`), **review the generated JSON file**, and paste relevant sections (e.g. `doctor` summary and sanitized `server.err.log` / `tunnel.log` tail). Never paste raw tokens or personal files.
+        Run `gemini-pc-agent doctor --bundle` (or `start.ps1 -Bundle` / `./start.sh --bundle`), **review the generated JSON file**, and paste relevant sections (e.g. `doctor` summary and sanitized `server.err.log` / `tunnel.log` tail). Never paste raw tokens or personal files.
       render: json

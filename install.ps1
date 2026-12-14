@@ -14,8 +14,8 @@
 param(
     [string]$Tag = $(if ($env:GPA_TAG) { $env:GPA_TAG } else { "" }),
     [string]$TargetDir = $(if ($env:GPA_DIR) { $env:GPA_DIR } else { Join-Path $HOME "Gemini-PC-Agent" }),
-    [string]$ApiBase = $(if ($env:GPA_API_BASE) { $env:GPA_API_BASE } else { "https://api.github.com/repos/AmajinXLab/gemini-pc-agent" }),
-    [string]$DownloadBase = $(if ($env:GPA_DOWNLOAD_BASE) { $env:GPA_DOWNLOAD_BASE } else { "https://github.com/AmajinXLab/gemini-pc-agent/releases/download" }),
+    [string]$ApiBase = $(if ($env:GPA_API_BASE) { $env:GPA_API_BASE } else { "https://api.github.com/repos/aksri648/geminipcagent_rust" }),
+    [string]$DownloadBase = $(if ($env:GPA_DOWNLOAD_BASE) { $env:GPA_DOWNLOAD_BASE } else { "https://github.com/aksri648/geminipcagent_rust/releases/download" }),
     [switch]$SkipSetup
 )
 
