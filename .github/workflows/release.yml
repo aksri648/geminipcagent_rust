@@ -111,6 +111,8 @@ jobs:
           PKG="gemini-pc-agent-${TAG}-linux-x86_64"
           ./target/release/gemini-pc-agent --help
           mkdir -p "stage/${PKG}" dist
+          cp target/release/gemini-pc-agent "dist/${PKG}"
+          chmod +x "dist/${PKG}"
           cp target/release/gemini-pc-agent "stage/${PKG}/gemini-pc-agent"
           chmod +x "stage/${PKG}/gemini-pc-agent"
           cp -r web "stage/${PKG}/web"
@@ -164,10 +166,13 @@ jobs:
         run: |
           TAG="${{ needs.resolve.outputs.tag }}"
           PREFIX="gemini-pc-agent-${TAG}"
+          LINUX_RAW="${PREFIX}-linux-x86_64"
           LINUX_BIN="${PREFIX}-linux-x86_64.tar.gz"
           mkdir -p dist
 
+          test -f "dist/${LINUX_RAW}"
           test -f "dist/${LINUX_BIN}"
+          chmod +x "dist/${LINUX_RAW}"
 
           git archive --format=tar.gz --prefix="${PREFIX}/" -o "dist/${PREFIX}.tar.gz" HEAD
           git archive --format=zip    --prefix="${PREFIX}/" -o "dist/${PREFIX}.zip" HEAD
@@ -178,6 +183,7 @@ jobs:
           (
             cd dist
             LC_ALL=C sha256sum \
+              "${LINUX_RAW}" \
               "${LINUX_BIN}" \
               "${PREFIX}.tar.gz" \
               "${PREFIX}.zip" \
@@ -186,12 +192,17 @@ jobs:
           cat dist/SHA256SUMS.txt
 
           cat > dist/release-header.md << EOF
-          ### Native Linux Binary & Verified Install (Release \`${TAG}\`)
+          ### Native Linux Executable & Verified Install (Release \`${TAG}\`)
 
-          Native **Rust + GPUI** Linux binary plus source archives and verified installer are pinned to \`${TAG}\` and covered by \`SHA256SUMS.txt\`.
+          Standalone native **Rust + GPUI** Linux executable (\`x86_64\`) plus archive, source archives, and verified installer are pinned to \`${TAG}\` and covered by \`SHA256SUMS.txt\`.
 
-          - **Prebuilt Native Binary** (recommended — no Rust toolchain required):
-            - **Linux x86_64**: \`${LINUX_BIN}\` (includes \`gemini-pc-agent\`, \`web/\`, \`config.example.json\`, and \`*.sh\`)
+          - **Standalone Native Executable** (download and run directly — no Rust toolchain required):
+            - **Linux x86_64**: \`${LINUX_RAW}\`
+            \`\`\`bash
+            chmod +x ${LINUX_RAW}
+            ./${LINUX_RAW}
+            \`\`\`
+          - **Packaged Archive**: \`${LINUX_BIN}\` (includes \`gemini-pc-agent\`, \`web/\`, \`config.example.json\`, and \`*.sh\`)
           - **Linux (Bash — Download, Verify SHA-256, then Run Installer):**
             \`\`\`bash
             TAG="${TAG}"; BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/\${TAG}"
@@ -216,6 +227,7 @@ jobs:
           fi
           ASSETS=(
             "dist/SHA256SUMS.txt"
+            "dist/${PREFIX}-linux-x86_64"
             "dist/${PREFIX}-linux-x86_64.tar.gz"
             "dist/${PREFIX}.tar.gz"
             "dist/${PREFIX}.zip"
@@ -223,6 +235,7 @@ jobs:
           )
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" --notes-file dist/release-header.md $PRE_FLAG
           else
             gh release create "$TAG" "${ASSETS[@]}" \
               --title "$TAG - Gemini PC Agent (Rust + GPUI, Linux)" \
